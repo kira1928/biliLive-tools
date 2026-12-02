@@ -65,7 +65,7 @@ jobs:
             runs-on: macos-15-intel
           - os: macos
             arch: arm64
-            runs-on: macos-15
+            runs-on: macos-26
           - os: windows
             arch: x64
             runs-on: windows-latest
@@ -78,6 +78,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node + pnpm (composite)
+        if: ${{ matrix.arch != 'armv7' }}
         uses: ./.github/actions/cli-setup
 
       - name: Build CLI (composite)
