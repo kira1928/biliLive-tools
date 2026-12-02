@@ -13,7 +13,7 @@ export function describeFailure(error: unknown): {
   if (["ECONNABORTED", "ETIMEDOUT"].includes(value?.code ?? "")) return { kind: "timeout" };
   if (
     error instanceof SyntaxError ||
-    /No (?:room )?match found in HTML/.test(value?.message ?? "")
+    /No (?:room )?match found in HTML|userHTML页面没有正常加载/.test(value?.message ?? "")
   ) {
     return { kind: "parse" };
   }

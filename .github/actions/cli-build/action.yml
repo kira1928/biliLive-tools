@@ -1,5 +1,5 @@
 name: CLI Build
-description: Prefetch deps, install workspace package, build, and movePackage for CLI.
+description: Install workspace package dependencies, build, and movePackage for CLI.
 inputs:
   packageFilter:
     description: pnpm filter expression without suffix dots, e.g. "bililive-cli"
@@ -16,10 +16,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Prefetch deps
-      shell: bash
-      run: pnpm fetch
-
     - name: Install package deps
       shell: bash
       run: |
@@ -29,6 +25,10 @@ runs:
         echo "Install flags: $FLAGS"
         pnpm -F "${{ inputs.packageFilter }}"... install $FLAGS
 
+    - name: Test production dependency packaging
+      shell: bash
+      run: node --test packages/CLI/test/copy_module.test.js
+
     - name: Build package
       shell: bash
       run: pnpm -F "${{ inputs.packageFilter }}"... build
@@ -36,3 +36,7 @@ runs:
     - name: Move package
       shell: bash
       run: pnpm -F "${{ inputs.packageFilter }}" movePackage
+
+    - name: Verify packaged CLI and native modules
+      shell: bash
+      run: node scripts/check-cli-package.js
