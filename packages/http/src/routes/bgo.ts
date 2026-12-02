@@ -1,19 +1,21 @@
 import Router from "@koa/router";
 
-// import type { RecorderAPI } from "../types/recorder.js";
 import { getInfo, getStream } from "@bililive-tools/douyin-recorder/stream.js";
 import { provider } from "@bililive-tools/douyin-recorder/index.js";
-import { title } from "process";
-import { format } from "path";
+import { bgoRequest, parseBgoRoomId, parseBgoUrl } from "./bgoRequest.js";
 
 const router = new Router({
   prefix: "/bgo",
 });
 
 router.get("/channel-info", async (ctx) => {
-  const { url } = ctx.request.query;
-  const info = await provider.resolveChannelInfoFromURL(url as string);
-  ctx.body = info;
+  const channelUrl = parseBgoUrl(ctx.request.query.url);
+  if (!channelUrl) {
+    ctx.body = { error: "Invalid url" };
+    ctx.status = 400;
+    return;
+  }
+  await bgoRequest(ctx, (signal) => provider.resolveChannelInfoFromURL(channelUrl, { signal }));
 });
 
 router.get("/live-info", async (ctx) => {
@@ -23,21 +25,24 @@ router.get("/live-info", async (ctx) => {
     ctx.status = 400;
     return;
   }
-  try {
-    const info = await getInfo(roomId as string, { api: "balance" });
+  const normalizedRoomId = parseBgoRoomId(roomId);
+  if (!normalizedRoomId) {
+    ctx.body = { error: "Invalid roomId" };
+    ctx.status = 400;
+    return;
+  }
+  await bgoRequest(ctx, async (signal) => {
+    const info = await getInfo(normalizedRoomId, { api: "balance", signal });
     const body = {
       title: info.title,
       owner: info.owner,
-      living: info.living
+      living: info.living,
     };
     if (dev) {
       body["dev"] = info;
     }
-    ctx.body = body;
-  } catch (error) {
-    ctx.status = 500;
-    ctx.body = { error: (error as Error).message };
-  }
+    return body;
+  });
 });
 
 router.get("/stream-info", async (ctx) => {
@@ -47,9 +52,16 @@ router.get("/stream-info", async (ctx) => {
     ctx.status = 400;
     return;
   }
-  try {
+  const normalizedRoomId = parseBgoRoomId(roomId);
+  if (!normalizedRoomId) {
+    ctx.body = { error: "Invalid roomId" };
+    ctx.status = 400;
+    return;
+  }
+  await bgoRequest(ctx, async (signal) => {
     const info = await getStream({
-      channelId: roomId as string,
+      signal,
+      channelId: normalizedRoomId,
       quality: 0,
       streamPriorities: [],
       sourcePriorities: [],
@@ -59,11 +71,8 @@ router.get("/stream-info", async (ctx) => {
     if (dev) {
       body["dev"] = info;
     }
-    ctx.body = body;
-  } catch (error) {
-    ctx.status = 500;
-    ctx.body = { error: (error as Error).message };
-  }
+    return body;
+  });
 });
 
 export default router;

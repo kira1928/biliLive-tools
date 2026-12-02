@@ -10,6 +10,7 @@ export async function getInfo(
     auth?: string;
     api?: APIType;
     uid?: string | number;
+    signal?: AbortSignal;
   },
 ): Promise<{
   living: boolean;
@@ -34,6 +35,7 @@ export async function getInfo(
     info = await globalLoadBalancer.callWithLoadBalance(channelId, {
       auth: opts.auth,
       uid: opts.uid,
+      signal: opts.signal,
     });
   } else {
     info = await getRoomInfo(channelId, opts ?? {});
@@ -41,7 +43,7 @@ export async function getInfo(
   const startTime = new Date();
   return {
     living: info.living,
-    isLiveRadio: info.isLiveRadio,
+    isLiveRadio: info.isLiveRadio ?? false,
     owner: info.owner,
     title: info.title,
     roomId: info.roomId,
@@ -65,6 +67,7 @@ export async function getStream(
     doubleScreen?: boolean;
     api?: APIType;
     uid?: string | number;
+    signal?: AbortSignal;
     // 是否为电台直播
     isLiveRadio?: boolean;
     /** 优先尝试用户格式优先级中的备用格式 */
@@ -91,6 +94,7 @@ export async function getStream(
     auth: opts.auth,
     api: api,
     uid: opts.uid,
+    signal: opts.signal,
   });
   if (!info.living) {
     throw new Error("It must be called getStream when living");

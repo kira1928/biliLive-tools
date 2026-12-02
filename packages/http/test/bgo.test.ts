@@ -72,7 +72,9 @@ describe("bgo 兼容接口", () => {
         status: 200,
         body: channelInfo,
       });
-      expect(mocks.resolveChannelInfoFromURL).toHaveBeenCalledExactlyOnceWith(url);
+      expect(mocks.resolveChannelInfoFromURL).toHaveBeenCalledExactlyOnceWith(url, {
+        signal: expect.any(AbortSignal),
+      });
     });
 
     it("保留无法识别 URL 时的空响应", async () => {
@@ -83,9 +85,20 @@ describe("bgo 兼容接口", () => {
       });
     });
 
-    it("解析异常继续交由上层错误处理，不伪装为成功", async () => {
-      mocks.resolveChannelInfoFromURL.mockRejectedValue(new Error("解析失败"));
-      await expect(request("/bgo/channel-info?url=invalid")).rejects.toThrow("解析失败");
+    it.each(["", "url=", "url=a&url=b"])("缺失或非法 url 时返回 400：%s", async (query) => {
+      expect(await request(`/bgo/channel-info?${query}`)).toEqual({
+        status: 400,
+        body: { error: "Invalid url" },
+      });
+      expect(mocks.resolveChannelInfoFromURL).not.toHaveBeenCalled();
+    });
+
+    it("解析异常返回 502 脱敏错误，不泄漏上游原文", async () => {
+      mocks.resolveChannelInfoFromURL.mockRejectedValue(new Error("Cookie=secret"));
+      expect(await request("/bgo/channel-info?url=https://live.douyin.com/123")).toEqual({
+        status: 502,
+        body: { code: "BGO_UPSTREAM", error: "抖音上游查询失败", kind: "unknown" },
+      });
     });
   });
 
@@ -96,7 +109,10 @@ describe("bgo 兼容接口", () => {
         status: 200,
         body: { title: liveInfo.title, owner: liveInfo.owner, living },
       });
-      expect(mocks.getInfo).toHaveBeenCalledExactlyOnceWith("123456", { api: "balance" });
+      expect(mocks.getInfo).toHaveBeenCalledExactlyOnceWith("123456", {
+        api: "balance",
+        signal: expect.any(AbortSignal),
+      });
     });
   });
 
@@ -107,6 +123,7 @@ describe("bgo 兼容接口", () => {
         body: { stream: streamInfo.currentStream.url },
       });
       expect(mocks.getStream).toHaveBeenCalledExactlyOnceWith({
+        signal: expect.any(AbortSignal),
         channelId: "123456",
         quality: 0,
         streamPriorities: [],
@@ -137,11 +154,30 @@ describe("bgo 兼容接口", () => {
       },
     );
 
-    it("上游异常返回 500 和错误消息", async () => {
+    it.each(["", "roomId=", "roomId=1&roomId=2", "roomId=a/b"])(
+      "缺失或非法 roomId 时返回 400 且不触发查询：%s",
+      async (roomQuery) => {
+        expect(await request(`/bgo/${route}?platform=douyin&${roomQuery}`)).toEqual({
+          status: 400,
+          body: { error: "Invalid roomId" },
+        });
+        expect(mocks.getInfo).not.toHaveBeenCalled();
+        expect(mocks.getStream).not.toHaveBeenCalled();
+      },
+    );
+
+    it("允许抖音字母数字短号作为 roomId", async () => {
+      expect(await request(`/bgo/${route}?platform=douyin&roomId=psycho187`)).toEqual({
+        status: 200,
+        body: publicInfo,
+      });
+    });
+
+    it("上游异常返回 502 和脱敏错误结构", async () => {
       mocks[mockName].mockRejectedValue(new Error("上游请求失败"));
       expect(await request(`/bgo/${route}?platform=douyin&roomId=123456`)).toEqual({
-        status: 500,
-        body: { error: "上游请求失败" },
+        status: 502,
+        body: { code: "BGO_UPSTREAM", error: "抖音上游查询失败", kind: "unknown" },
       });
     });
 
