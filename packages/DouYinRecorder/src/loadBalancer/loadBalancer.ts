@@ -42,6 +42,7 @@ export class APILoadBalancer {
       .filter((s) => !s.isBlocked || (now >= s.nextRetryTime && !s.isProbing))
       .sort((a, b) => a.endpoint.priority - b.endpoint.priority);
     const totalWeight = available.reduce((sum, s) => sum + s.endpoint.weight, 0);
+    if (available.length === 0 || totalWeight <= 0) return undefined;
     let choice = Math.random() * totalWeight;
     for (const status of available) {
       choice -= status.endpoint.weight;
@@ -51,7 +52,10 @@ export class APILoadBalancer {
         return status;
       }
     }
-    return undefined;
+    // 兜底处理小数权重累计误差导致的边界情况。
+    const fallback = available[available.length - 1];
+    if (fallback.isBlocked) fallback.isProbing = true;
+    return fallback;
   }
 
   private recordFailure(status: EndpointState, generation: number): void {
@@ -114,9 +118,10 @@ export class APILoadBalancer {
       tried.add(api);
       try {
         const result = await getRoomInfo(webRoomId, { ...opts, api });
-        opts.signal?.throwIfAborted();
+        // 上游已返回真实健康结果，先恢复端点健康状态再检查调用方取消，避免浪费恢复探测。
         // living:false 同样是成功查询，不能被计作接口失败。
         this.recordSuccess(status, generation);
+        opts.signal?.throwIfAborted();
         return result;
       } catch (error) {
         if (opts.signal?.aborted) {
@@ -159,6 +164,9 @@ export class APILoadBalancer {
   }
 
   updateEndpointConfig(apiType: APIType, updates: Partial<APIEndpoint>): void {
+    if (updates.priority !== undefined && !Number.isFinite(updates.priority)) {
+      throw new Error("端点优先级必须是有限数值");
+    }
     if (updates.weight !== undefined && (!Number.isFinite(updates.weight) || updates.weight < 0)) {
       throw new Error("端点权重必须是非负有限数值");
     }

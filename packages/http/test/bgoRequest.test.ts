@@ -2,17 +2,30 @@ import { EventEmitter } from "node:events";
 import type { Context } from "koa";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BalanceError } from "@bililive-tools/douyin-recorder/loadBalancer/errors.js";
-import { bgoRequest, bgoRequestTimeout } from "../src/routes/bgoRequest.js";
+import {
+  bgoRequest,
+  bgoRequestTimeout,
+  parseBgoRoomId,
+  parseBgoUrl,
+} from "../src/routes/bgoRequest.js";
 
 function context() {
   const res = Object.assign(new EventEmitter(), { writableEnded: false });
-  return { res, set: vi.fn(), status: 200, body: undefined } as unknown as Context;
+  return {
+    path: "/bgo/live-info",
+    res,
+    set: vi.fn(),
+    status: 200,
+    body: undefined,
+  } as unknown as Context;
 }
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-25T00:00:00Z"));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -40,7 +53,7 @@ it.each([
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("上游错误正文不能泄漏 Cookie 或签名 URL", async () => {
+it("上游错误正文与服务端日志均不能泄漏 Cookie 或签名 URL", async () => {
   const ctx = context();
   await bgoRequest(ctx, async () => {
     throw Object.assign(new Error("Cookie: secret; https://example.com/?sign=secret"), {
@@ -50,6 +63,8 @@ it("上游错误正文不能泄漏 Cookie 或签名 URL", async () => {
   expect(ctx.status).toBe(502);
   expect(ctx.body).toMatchObject({ code: "BGO_UPSTREAM", kind: "http", upstreamStatus: 444 });
   expect(JSON.stringify(ctx.body)).not.toContain("secret");
+  expect(console.warn).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("secret");
 });
 
 it("未开播属于成功响应", async () => {
@@ -84,6 +99,48 @@ it("总预算超时触发实际调用的 AbortSignal，并等实际调用结束"
   expect(ctx.res.listenerCount("close")).toBe(0);
 });
 
+it("请求忽略 signal 并在超时后才 resolve 时仍返回 504", async () => {
+  const ctx = context();
+  let resolve!: (value: { ok: boolean }) => void;
+  const call = bgoRequest(
+    ctx,
+    () =>
+      new Promise<{ ok: boolean }>((res) => {
+        resolve = res;
+      }),
+  );
+  await vi.advanceTimersByTimeAsync(bgoRequestTimeout);
+  resolve({ ok: true });
+  await call;
+  expect(ctx.status).toBe(504);
+  expect(ctx.body).toMatchObject({ code: "BGO_REQUEST_TIMEOUT" });
+});
+
+it("retryAt 已过期时 Retry-After 最小为 1", async () => {
+  const ctx = context();
+  await bgoRequest(ctx, async () => {
+    throw new BalanceError("BGO_BALANCE_COOLDOWN", {
+      retryAt: new Date(Date.now() - 5_000).toISOString(),
+    });
+  });
+  expect(ctx.status).toBe(503);
+  expect(ctx.set).toHaveBeenCalledWith("Retry-After", "1");
+});
+
+it("writableEnded 为 true 时 close 事件不触发取消", async () => {
+  const ctx = context();
+  (ctx.res as unknown as { writableEnded: boolean }).writableEnded = true;
+  let signal!: AbortSignal;
+  await bgoRequest(ctx, async (s) => {
+    signal = s;
+    ctx.res.emit("close");
+    return { ok: true };
+  });
+  expect(signal.aborted).toBe(false);
+  expect(ctx.status).toBe(200);
+  expect(ctx.body).toEqual({ ok: true });
+});
+
 it("客户端断开立即取消上游，清理事件监听和超时计时器", async () => {
   const ctx = context();
   let signal!: AbortSignal;
@@ -99,4 +156,20 @@ it("客户端断开立即取消上游，清理事件监听和超时计时器", a
   expect(ctx.body).toMatchObject({ code: "BGO_REQUEST_CANCELED" });
   expect(ctx.res.listenerCount("close")).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("parseBgoRoomId 与 parseBgoUrl 正确校验输入", () => {
+  expect(parseBgoRoomId("123456")).toBe("123456");
+  expect(parseBgoRoomId("psycho187")).toBe("psycho187");
+  expect(parseBgoRoomId("  ShangHuoSH  ")).toBe("ShangHuoSH");
+  expect(parseBgoRoomId(undefined)).toBeNull();
+  expect(parseBgoRoomId("")).toBeNull();
+  expect(parseBgoRoomId("   ")).toBeNull();
+  expect(parseBgoRoomId(["1", "2"])).toBeNull();
+  expect(parseBgoRoomId("123/456")).toBeNull();
+  expect(parseBgoRoomId("123?a=1")).toBeNull();
+  expect(parseBgoUrl("https://live.douyin.com/123")).toBe("https://live.douyin.com/123");
+  expect(parseBgoUrl(undefined)).toBeNull();
+  expect(parseBgoUrl("   ")).toBeNull();
+  expect(parseBgoUrl(["a", "b"])).toBeNull();
 });

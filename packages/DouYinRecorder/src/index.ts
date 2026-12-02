@@ -529,20 +529,22 @@ export const provider: RecorderProvider<{}> = {
     return /https?:\/\/(live|v|www)\.douyin\.com\//.test(channelURL);
   },
 
-  async resolveChannelInfoFromURL(channelURL) {
+  async resolveChannelInfoFromURL(channelURL, options) {
+    options?.signal?.throwIfAborted();
     if (!this.matchURL(channelURL)) return null;
 
     let id: string;
     if (channelURL.includes("v.douyin.com")) {
       // 处理短链接
       try {
-        id = await resolveShortURL(channelURL);
+        id = await resolveShortURL(channelURL, options?.signal);
       } catch (err: any) {
+        options?.signal?.throwIfAborted();
         throw new Error(`解析抖音短链接失败: ${err?.message}`);
       }
     } else if (channelURL.includes("/user/")) {
       // 解析用户主页
-      id = await parseUser(channelURL);
+      id = await parseUser(channelURL, options?.signal);
       if (!id) {
         throw new Error(`解析抖音用户主页失败`);
       }
@@ -550,7 +552,7 @@ export const provider: RecorderProvider<{}> = {
       // 处理常规直播链接
       id = path.basename(new URL(channelURL).pathname);
     }
-    const info = await getInfo(id);
+    const info = await getInfo(id, { signal: options?.signal });
 
     return {
       id: info.roomId,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getRoomInfo } from "../src/douyin_api.js";
+import { getRoomInfo, parseUser, resolveShortURL } from "../src/douyin_api.js";
 import { describeFailure } from "../src/loadBalancer/errors.js";
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -74,10 +74,58 @@ it("nonce 成功后用户页请求继续使用同一个取消信号", async () =
   for (const [, options] of get.mock.calls) expect(options.signal).toBe(signal);
 });
 
+it("resolveShortURL 与 parseUser 正确传递取消信号", async () => {
+  const shortController = new AbortController();
+  get.mockImplementationOnce(
+    (_url, options) =>
+      new Promise((_, reject) => {
+        expect(options.signal).toBe(shortController.signal);
+        options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+          once: true,
+        });
+      }),
+  );
+  const shortCall = resolveShortURL("https://v.douyin.com/test/", shortController.signal);
+  shortController.abort();
+  await expect(shortCall).rejects.toBe(shortController.signal.reason);
+
+  const userController = new AbortController();
+  get.mockImplementationOnce(
+    (_url, options) =>
+      new Promise((_, reject) => {
+        expect(options.signal).toBe(userController.signal);
+        if (options.signal.aborted) {
+          reject(options.signal.reason);
+          return;
+        }
+        options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+          once: true,
+        });
+      }),
+  );
+  const userCall = parseUser("https://www.douyin.com/user/test", userController.signal);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  userController.abort();
+  await expect(userCall).rejects.toBe(userController.signal.reason);
+});
+
 it.each([
   [new SyntaxError("secret HTML"), { kind: "parse" }],
   [new Error("No match found in HTML"), { kind: "parse" }],
+  [new Error("No room match found in HTML"), { kind: "parse" }],
+  [new Error("userHTML页面没有正常加载"), { kind: "parse" }],
+  [new Error("需要验证码，请在浏览器中打开链接获取"), { kind: "parse" }],
+  [new Error("No room data, id 123"), { kind: "parse" }],
+  [
+    Object.assign(new Error("secret"), { response: { status: 444 } }),
+    { kind: "http", upstreamStatus: 444 },
+  ],
+  [Object.assign(new Error("secret"), { response: { status: 302 } }), { kind: "unknown" }],
+  [Object.assign(new Error("secret"), { response: { status: 600 } }), { kind: "unknown" }],
   [Object.assign(new Error("secret"), { code: "ECONNRESET" }), { kind: "network" }],
+  [Object.assign(new Error("secret"), { code: "ENOTFOUND" }), { kind: "network" }],
+  [Object.assign(new Error("secret"), { code: "EHOSTUNREACH" }), { kind: "network" }],
+  [Object.assign(new Error("secret"), { code: "ECONNABORTED" }), { kind: "timeout" }],
   [Object.assign(new Error("secret"), { code: "ETIMEDOUT" }), { kind: "timeout" }],
   [new Error("secret"), { kind: "unknown" }],
   [undefined, { kind: "unknown" }],

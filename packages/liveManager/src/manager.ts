@@ -43,6 +43,8 @@ export interface ProviderCheckConfig {
 export interface ResolveChannelOptions {
   /** 解析频道信息时使用的网络代理 */
   proxy?: string;
+  /** 取消解析请求的信号 */
+  signal?: AbortSignal;
 }
 
 export interface RecorderProvider<E extends AnyObject> {

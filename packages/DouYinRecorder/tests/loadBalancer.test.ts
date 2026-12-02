@@ -211,8 +211,97 @@ describe("抖音共享端点熔断", () => {
       code: "BGO_BALANCE_UPSTREAM",
       details: { api: "web", kind: "http", upstreamStatus: 444 },
     });
+    expect(error.message).toContain("web/http 444");
     expect(
       error.message + JSON.stringify(error) + JSON.stringify(vi.mocked(console.warn).mock.calls),
     ).not.toContain("secret");
+  });
+
+  it("多端点冷却时 retryAt 取最早恢复时间，探测与冷却混合时返回 BUSY", async () => {
+    const balancer = new APILoadBalancer({ maxFailures: 1, blockDuration: 60_000 });
+    query.mockRejectedValueOnce(upstreamError).mockResolvedValueOnce(offline);
+    // 先仅让 webHTML 熔断
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    await expect(balancer.callWithLoadBalance("1")).resolves.toEqual(offline);
+    const firstRetry = balancer
+      .getEndpointStatus()
+      .find((s) => s.endpoint.name === "webHTML")!.nextRetryTime;
+    // 10 秒后让 web 也熔断
+    vi.setSystemTime(Date.now() + 10_000);
+    await fail(balancer);
+    await expect(balancer.callWithLoadBalance("2")).rejects.toMatchObject({
+      code: "BGO_BALANCE_COOLDOWN",
+      details: { retryAt: new Date(firstRetry).toISOString() },
+    });
+    // webHTML 冷却到期进入探测，web 仍在冷却：并发请求应返回 BUSY
+    vi.setSystemTime(firstRetry);
+    const probe = deferred();
+    query.mockImplementationOnce(() => probe.promise);
+    const probeCall = balancer.callWithLoadBalance("probe");
+    await expect(balancer.callWithLoadBalance("busy")).rejects.toMatchObject({
+      code: "BGO_BALANCE_BUSY",
+    });
+    probe.resolve(offline);
+    await probeCall;
+  });
+
+  it("第一个端点失败后第二个端点被取消时抛出中止原因而非 BalanceError", async () => {
+    const balancer = new APILoadBalancer();
+    const controller = new AbortController();
+    const second = deferred();
+    query.mockRejectedValueOnce(upstreamError).mockImplementationOnce(() => second.promise);
+    const call = balancer.callWithLoadBalance("1", { signal: controller.signal }).catch((e) => e);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+    controller.abort(new DOMException("canceled", "AbortError"));
+    second.reject(controller.signal.reason);
+    expect(await call).toBe(controller.signal.reason);
+  });
+
+  it("探测请求在中止前已成功返回结果时仍恢复端点健康状态", async () => {
+    const balancer = onlyWeb({ maxFailures: 1 });
+    await fail(balancer);
+    vi.setSystemTime(webState(balancer).nextRetryTime);
+    const controller = new AbortController();
+    const probe = deferred();
+    query.mockImplementationOnce(() => probe.promise);
+    const call = balancer
+      .callWithLoadBalance("probe", { signal: controller.signal })
+      .catch((e) => e);
+    controller.abort(new DOMException("late abort", "AbortError"));
+    probe.resolve(offline);
+    expect(await call).toBe(controller.signal.reason);
+    expect(webState(balancer)).toMatchObject({
+      isBlocked: false,
+      isProbing: false,
+      failureCount: 0,
+    });
+  });
+
+  it("非法配置更新应抛错，全部端点权重为 0 时返回 BUSY", async () => {
+    const balancer = new APILoadBalancer();
+    expect(() => balancer.updateConfig({ maxFailures: 0 })).toThrow();
+    expect(() => balancer.updateConfig({ blockDuration: -1 })).toThrow();
+    expect(() => balancer.updateConfig({ maxBlockDuration: 1.5 })).toThrow();
+    expect(() => balancer.updateEndpointConfig("web", { weight: -1 })).toThrow();
+    expect(() => balancer.updateEndpointConfig("web", { weight: Number.NaN })).toThrow();
+    expect(() => balancer.updateEndpointConfig("web", { priority: Number.NaN })).toThrow();
+    expect(() => balancer.updateEndpointConfig("web", { priority: Infinity })).toThrow();
+    for (const api of ["web", "webHTML", "mobile", "userHTML"] as const) {
+      balancer.updateEndpointConfig(api, { weight: 0 });
+    }
+    await expect(balancer.callWithLoadBalance("1")).rejects.toMatchObject({
+      code: "BGO_BALANCE_BUSY",
+    });
+  });
+
+  it("小数权重与 Math.random 边界值不会误报不可用", async () => {
+    const balancer = new APILoadBalancer();
+    balancer.updateEndpointConfig("webHTML", { weight: 0.1 });
+    balancer.updateEndpointConfig("web", { weight: 0.2 });
+    query.mockResolvedValue(offline);
+    for (const r of [0, 0.9999999999999999, 1]) {
+      vi.spyOn(Math, "random").mockReturnValue(r);
+      await expect(balancer.callWithLoadBalance("1")).resolves.toEqual(offline);
+    }
   });
 });

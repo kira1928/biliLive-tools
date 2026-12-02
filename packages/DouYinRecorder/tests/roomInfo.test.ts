@@ -1,8 +1,30 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getRoomInfo } from "../src/douyin_api.js";
+import { describeFailure } from "../src/loadBalancer/errors.js";
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("axios", () => ({ default: { create: () => ({ get }) } }));
+vi.mock("../src/sign.js", () => ({
+  ABogus: class {
+    generateAbogus() {
+      return ["query", "", "ua"];
+    }
+  },
+}));
+
+let fakeNow = Date.UTC(2026, 8, 25, 0, 0, 0);
+
+beforeEach(() => {
+  get.mockReset();
+  // 每次前进超过 6 小时，隔离模块级 nonceCache 避免跨用例污染。
+  fakeNow += 7 * 60 * 60 * 1000;
+  vi.useFakeTimers();
+  vi.setSystemTime(fakeNow);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it("用户页正常下播且没有 room 时仍返回成功状态", async () => {
   get.mockResolvedValue({
@@ -20,7 +42,18 @@ it("用户页正常下播且没有 room 时仍返回成功状态", async () => {
   });
 });
 
-it("webHTML 页面中 roomInfo 缺失时不抛空指针异常", async () => {
+it("用户页异常未正常加载时抛 parse 类错误且不拼接整页 HTML", async () => {
+  get.mockResolvedValueOnce({ headers: { "set-cookie": ["__ac_nonce=test"] } });
+  get.mockResolvedValueOnce({ data: "<html>SECRET_HTML_PAYLOAD</html>" });
+  const error = await getRoomInfo("123", { api: "userHTML", uid: "uid", auth: "cookie" }).catch(
+    (e) => e,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).not.toContain("SECRET_HTML_PAYLOAD");
+  expect(describeFailure(error)).toEqual({ kind: "parse" });
+});
+
+it("webHTML 页面中 roomInfo 缺失时抛 parse 类错误，不伪装为正常下播", async () => {
   const payload = JSON.stringify({ state: { roomStore: {}, streamStore: {} } }).replace(
     /"/g,
     '\\"',
@@ -28,11 +61,47 @@ it("webHTML 页面中 roomInfo 缺失时不抛空指针异常", async () => {
   get.mockResolvedValue({
     data: `self.__pace_f.push([1,"${payload}]\\n"])`,
   });
+  const error = await getRoomInfo("123", { api: "webHTML", auth: "cookie" }).catch((e) => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(describeFailure(error)).toEqual({ kind: "parse" });
+});
+
+it("webHTML 页面存在 roomInfo 但下播无流数据时正常返回未开播", async () => {
+  const payload = JSON.stringify({
+    state: {
+      roomStore: { roomInfo: { room: { status: 4 }, anchor: { nickname: "主播A" } } },
+      streamStore: {},
+    },
+  }).replace(/"/g, '\\"');
+  get.mockResolvedValue({
+    data: `self.__pace_f.push([1,"${payload}]\\n"])`,
+  });
   await expect(getRoomInfo("123", { api: "webHTML", auth: "cookie" })).resolves.toMatchObject({
     living: false,
     isLiveRadio: false,
+    owner: "主播A",
     roomId: "123",
     streams: [],
     sources: [],
   });
+});
+
+it("web 接口返回异常 status_code 时错误消息不泄漏 cookie", async () => {
+  get.mockResolvedValue({
+    data: { status_code: 4, data: { secret: "token" } },
+  });
+  const error = await getRoomInfo("123", { api: "web", auth: "ttwid=secret-cookie" }).catch(
+    (e) => e,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).not.toContain("secret-cookie");
+  expect(error.message).not.toContain("token");
+});
+
+it("getNonce 响应缺少 __ac_nonce 时不把默认 nonce 覆盖为 undefined", async () => {
+  get.mockResolvedValueOnce({ headers: { "set-cookie": ["other=1"] } });
+  get.mockResolvedValueOnce({ data: "抖音号：test 主播已下播" });
+  await getRoomInfo("123", { api: "userHTML", uid: "uid" });
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get.mock.calls[1][1].headers.cookie).not.toContain("__ac_nonce=undefined");
 });

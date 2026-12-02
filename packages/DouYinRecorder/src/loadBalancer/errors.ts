@@ -13,18 +13,53 @@ export function describeFailure(error: unknown): {
   if (["ECONNABORTED", "ETIMEDOUT"].includes(value?.code ?? "")) return { kind: "timeout" };
   if (
     error instanceof SyntaxError ||
-    /No (?:room )?match found in HTML|userHTML页面没有正常加载/.test(value?.message ?? "")
+    /No (?:room )?match found in HTML|userHTML页面没有正常加载|需要验证码|No room data/.test(
+      value?.message ?? "",
+    )
   ) {
     return { kind: "parse" };
   }
   if (
-    ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ERR_NETWORK"].includes(
-      value?.code ?? "",
-    )
+    [
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ERR_NETWORK",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "EPIPE",
+      "ERR_FR_TOO_MANY_REDIRECTS",
+    ].includes(value?.code ?? "")
   ) {
     return { kind: "network" };
   }
   return { kind: "unknown" };
+}
+
+function formatBalanceMessage(
+  code: "BGO_BALANCE_COOLDOWN" | "BGO_BALANCE_BUSY" | "BGO_BALANCE_UPSTREAM",
+  details: {
+    api?: string;
+    kind?: FailureKind;
+    upstreamStatus?: number;
+  },
+): string {
+  const base = {
+    BGO_BALANCE_COOLDOWN: "所有可用的抖音 API 端点正在冷却",
+    BGO_BALANCE_BUSY: "抖音 API 端点正在恢复探测，请稍后重试",
+    BGO_BALANCE_UPSTREAM: "抖音上游查询失败",
+  }[code];
+  if (code !== "BGO_BALANCE_UPSTREAM") return base;
+  const parts = [
+    details.api,
+    details.kind
+      ? details.upstreamStatus !== undefined
+        ? `${details.kind} ${details.upstreamStatus}`
+        : details.kind
+      : undefined,
+  ].filter(Boolean);
+  return parts.length > 0 ? `${base}（${parts.join("/")}）` : base;
 }
 
 export class BalanceError extends Error {
@@ -37,13 +72,7 @@ export class BalanceError extends Error {
       retryAt?: string;
     } = {},
   ) {
-    super(
-      {
-        BGO_BALANCE_COOLDOWN: "所有可用的抖音 API 端点正在冷却",
-        BGO_BALANCE_BUSY: "抖音 API 端点正在恢复探测，请稍后重试",
-        BGO_BALANCE_UPSTREAM: "抖音上游查询失败",
-      }[code],
-    );
+    super(formatBalanceMessage(code, details));
     this.name = "BalanceError";
   }
 }

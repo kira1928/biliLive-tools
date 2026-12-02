@@ -21,16 +21,17 @@ const requester = axios.create({
  * @param shortURL 短链接，如 https://v.douyin.com/DpfoBLAXoHM/
  * @returns webRoomId 直播间ID
  */
-export async function resolveShortURL(shortURL: string): Promise<string> {
+export async function resolveShortURL(shortURL: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   // 获取跳转后的页面内容
-  const response = await requester.get(shortURL);
+  const response = await requester.get(shortURL, { signal });
   const redirectedURL = response.request.res.responseUrl;
   if (redirectedURL.includes("/user/")) {
     const secUid = new URL(redirectedURL).searchParams.get("sec_uid");
     if (!secUid) {
       throw new Error("无法从短链接解析出直播间ID");
     }
-    return parseUser(`https://www.douyin.com/user/${secUid}`);
+    return parseUser(`https://www.douyin.com/user/${secUid}`, signal);
   }
 
   // 尝试从页面内容中提取webRid
@@ -156,7 +157,7 @@ async function getRoomInfoByUserWeb(
   let nonce = "068ea1c0100bb2c06590f";
 
   try {
-    nonce = await getNonce(url, opts.signal);
+    nonce = (await getNonce(url, opts.signal)) || nonce;
   } catch (error) {
     opts.signal?.throwIfAborted();
     console.warn("获取nonce失败，使用默认值");
@@ -179,11 +180,14 @@ async function getRoomInfoByUserWeb(
     },
   });
 
+  if (typeof res.data !== "string") {
+    throw new Error("userHTML页面没有正常加载");
+  }
   if (res.data.includes("验证码")) {
     throw new Error("需要验证码，请在浏览器中打开链接获取" + url);
   }
   if (!res.data.includes("抖音号")) {
-    throw new Error("userHTML页面没有正常加载" + String(res.data));
+    throw new Error("userHTML页面没有正常加载");
   }
   if (!res.data.includes("直播中")) {
     return {
@@ -314,23 +318,26 @@ async function getRoomInfoByHtml(
   jsonStr = jsonStr.replace(/\\"/g, '"');
   try {
     const data = JSON.parse(jsonStr);
-    const roomInfo = data.state.roomStore.roomInfo;
-    const streamData = data.state.streamStore.streamData;
-    const isLiveRadio = roomInfo?.enter_mode == 1;
+    const roomInfo = data?.state?.roomStore?.roomInfo;
+    if (!roomInfo) {
+      throw new Error("No room match found in HTML");
+    }
+    const streamData = data?.state?.streamStore?.streamData;
+    const isLiveRadio = roomInfo.enter_mode == 1;
     return {
-      living: roomInfo?.room?.status === 2 || isLiveRadio,
+      living: roomInfo.room?.status === 2 || isLiveRadio,
       isLiveRadio: isLiveRadio,
-      nickname: roomInfo?.anchor?.nickname ?? "",
-      sec_uid: roomInfo?.anchor?.sec_uid ?? "",
-      avatar: roomInfo?.anchor?.avatar_thumb?.url_list?.[0] ?? "",
+      nickname: roomInfo.anchor?.nickname ?? "",
+      sec_uid: roomInfo.anchor?.sec_uid ?? "",
+      avatar: roomInfo.anchor?.avatar_thumb?.url_list?.[0] ?? "",
       api: "webHTML",
       room: {
-        title: roomInfo?.room?.title ?? "",
-        cover: roomInfo?.room?.cover?.url_list?.[0] ?? "",
-        id_str: roomInfo?.room?.id_str ?? "",
-        stream_url: roomInfo?.room?.stream_url?.pull_datas
+        title: roomInfo.room?.title ?? "",
+        cover: roomInfo.room?.cover?.url_list?.[0] ?? "",
+        id_str: roomInfo.room?.id_str ?? "",
+        stream_url: roomInfo.room?.stream_url?.pull_datas
           ? {
-              pull_datas: roomInfo?.room?.stream_url?.pull_datas,
+              pull_datas: roomInfo.room?.stream_url?.pull_datas,
               live_core_sdk_data: {
                 pull_data: {
                   options: { qualities: streamData?.H264_streamData?.options?.qualities ?? [] },
@@ -413,7 +420,7 @@ async function getRoomInfoByWeb(
   }
   assert(
     res.data.status_code === 0,
-    `Unexpected resp, code ${res.data.status_code}, msg ${JSON.stringify(res.data.data)}, id ${webRoomId}, cookies: ${cookies}`,
+    `Unexpected resp, code ${res.data.status_code}, id ${webRoomId}`,
   );
 
   const data = res.data.data;
@@ -700,14 +707,17 @@ async function getNonce(url: string, signal?: AbortSignal) {
  * 解析抖音号
  * @param url
  */
-export async function parseUser(url: string) {
+export async function parseUser(url: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const timestamp = Math.floor(Date.now() / 1000);
   const ua =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 Edg/133.0.0.0";
-  const nonce = (await getNonce(url)) ?? generateNonce();
+  const nonce = (await getNonce(url, signal)) || generateNonce();
+  signal?.throwIfAborted();
   const signed = get__ac_signature(timestamp, url, nonce, ua);
 
   const res = await requester.get(url, {
+    signal,
     headers: {
       "User-Agent": ua,
       cookie: `__ac_nonce=${nonce}; __ac_signature=${signed}`,

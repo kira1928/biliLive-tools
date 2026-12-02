@@ -10,6 +10,7 @@ import recorderService from "../services/recorder.js";
 import { appConfig } from "../index.js";
 import streamerDetailService from "@biliLive-tools/shared/db/service/streamerDetailService.js";
 import { getInfo, getStream } from "@bililive-tools/douyin-recorder/stream.js";
+import { bgoRequest, parseBgoRoomId } from "./bgoRequest.js";
 
 import type { RecorderAPI } from "../types/recorder.js";
 
@@ -583,6 +584,9 @@ router.post("/manager/live-info", async (ctx) => {
   };
 });
 
+/**
+ * @deprecated 请使用 GET /bgo/live-info
+ */
 router.get("/douyin/live-info", async (ctx) => {
   const { roomId, platform, dev } = ctx.request.query;
   if (platform !== "douyin") {
@@ -590,8 +594,14 @@ router.get("/douyin/live-info", async (ctx) => {
     ctx.status = 400;
     return;
   }
-  try {
-    const info = await getInfo(roomId as string, { api: "balance" });
+  const normalizedRoomId = parseBgoRoomId(roomId);
+  if (!normalizedRoomId) {
+    ctx.body = { error: "Invalid roomId" };
+    ctx.status = 400;
+    return;
+  }
+  await bgoRequest(ctx, async (signal) => {
+    const info = await getInfo(normalizedRoomId, { api: "balance", signal });
     const body = {
       title: info.title,
       owner: info.owner,
@@ -600,15 +610,13 @@ router.get("/douyin/live-info", async (ctx) => {
     if (dev) {
       body["dev"] = info;
     }
-    ctx.body = body;
-  } catch (error) {
-    ctx.status = 500;
-    ctx.body = { error: (error as Error).message };
-  }
+    return body;
+  });
 });
 
 /**
  * 获取抖音直播间流信息，for bgo
+ * @deprecated 请使用 GET /bgo/stream-info
  * @route GET /recorder/douyin/stream-info
  * @param roomId 直播间ID
  * @param platform 直播平台，必须为douyin
@@ -623,9 +631,16 @@ router.get("/douyin/stream-info", async (ctx) => {
     ctx.status = 400;
     return;
   }
-  try {
+  const normalizedRoomId = parseBgoRoomId(roomId);
+  if (!normalizedRoomId) {
+    ctx.body = { error: "Invalid roomId" };
+    ctx.status = 400;
+    return;
+  }
+  await bgoRequest(ctx, async (signal) => {
     const info = await getStream({
-      channelId: roomId as string,
+      signal,
+      channelId: normalizedRoomId,
       quality: getSingleQueryValue(quality) || "origin",
       streamPriorities: [],
       sourcePriorities: [],
@@ -635,11 +650,8 @@ router.get("/douyin/stream-info", async (ctx) => {
     if (dev) {
       body["dev"] = info;
     }
-    ctx.body = body;
-  } catch (error) {
-    ctx.status = 500;
-    ctx.body = { error: (error as Error).message };
-  }
+    return body;
+  });
 });
 
 export default router;
