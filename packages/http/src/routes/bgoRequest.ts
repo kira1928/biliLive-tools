@@ -10,7 +10,9 @@ export const bgoRequestTimeout = 12_000;
 export function parseBgoRoomId(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed || /[\s/?#]/.test(trimmed)) return null;
+  if (!trimmed || trimmed === "." || trimmed === ".." || !/^[A-Za-z0-9_.-]{1,64}$/.test(trimmed)) {
+    return null;
+  }
   return trimmed;
 }
 

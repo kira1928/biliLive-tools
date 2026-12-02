@@ -168,6 +168,11 @@ it("parseBgoRoomId 与 parseBgoUrl 正确校验输入", () => {
   expect(parseBgoRoomId(["1", "2"])).toBeNull();
   expect(parseBgoRoomId("123/456")).toBeNull();
   expect(parseBgoRoomId("123?a=1")).toBeNull();
+  expect(parseBgoRoomId(".")).toBeNull();
+  expect(parseBgoRoomId("..")).toBeNull();
+  expect(parseBgoRoomId("abc\n123")).toBeNull();
+  expect(parseBgoRoomId("a".repeat(65))).toBeNull();
+  expect(parseBgoRoomId("user_name.01-x")).toBe("user_name.01-x");
   expect(parseBgoUrl("https://live.douyin.com/123")).toBe("https://live.douyin.com/123");
   expect(parseBgoUrl(undefined)).toBeNull();
   expect(parseBgoUrl("   ")).toBeNull();

@@ -127,6 +127,12 @@ it.each([
   [Object.assign(new Error("secret"), { code: "EHOSTUNREACH" }), { kind: "network" }],
   [Object.assign(new Error("secret"), { code: "ECONNABORTED" }), { kind: "timeout" }],
   [Object.assign(new Error("secret"), { code: "ETIMEDOUT" }), { kind: "timeout" }],
+  [
+    new Error("解析抖音短链接失败: wrapped", {
+      cause: Object.assign(new Error("secret"), { response: { status: 444 } }),
+    }),
+    { kind: "http", upstreamStatus: 444 },
+  ],
   [new Error("secret"), { kind: "unknown" }],
   [undefined, { kind: "unknown" }],
 ])("只提取稳定错误分类：%s", (error, expected) => {

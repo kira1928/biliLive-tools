@@ -70,5 +70,5 @@ loadBalancer.resetAPI("web");
 
 ```bash
 pnpm --dir packages/DouYinRecorder exec vitest run
-pnpm --dir packages/http exec vitest run test/bgoRequest.test.ts
+pnpm --dir packages/http exec vitest run test/bgo.test.ts test/bgoRequest.test.ts
 ```

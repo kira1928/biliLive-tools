@@ -1,11 +1,19 @@
 export type FailureKind = "http" | "timeout" | "parse" | "network" | "unknown";
 
 // 仅传递稳定分类，不复制可能含 Cookie、签名 URL 或 HTML 的上游 message。
-export function describeFailure(error: unknown): {
+export function describeFailure(
+  error: unknown,
+  depth = 0,
+): {
   kind: FailureKind;
   upstreamStatus?: number;
 } {
-  const value = error as { response?: { status?: number }; code?: string; message?: string };
+  const value = error as {
+    response?: { status?: number };
+    code?: string;
+    message?: string;
+    cause?: unknown;
+  };
   const status = value?.response?.status;
   if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) {
     return { kind: "http", upstreamStatus: status };
@@ -33,6 +41,9 @@ export function describeFailure(error: unknown): {
     ].includes(value?.code ?? "")
   ) {
     return { kind: "network" };
+  }
+  if (value?.cause !== undefined && value.cause !== error && depth < 3) {
+    return describeFailure(value.cause, depth + 1);
   }
   return { kind: "unknown" };
 }

@@ -540,7 +540,7 @@ export const provider: RecorderProvider<{}> = {
         id = await resolveShortURL(channelURL, options?.signal);
       } catch (err: any) {
         options?.signal?.throwIfAborted();
-        throw new Error(`解析抖音短链接失败: ${err?.message}`);
+        throw new Error(`解析抖音短链接失败: ${err?.message}`, { cause: err });
       }
     } else if (channelURL.includes("/user/")) {
       // 解析用户主页
