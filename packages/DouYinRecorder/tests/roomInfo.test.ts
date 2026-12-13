@@ -120,7 +120,17 @@ it("从音频档派生真原画时只移除音频参数，保留签名及原始�
   get.mockResolvedValue({
     data: {
       status_code: 0,
-      data: { room_status: 0, data: [{ stream_url: { live_core_sdk_data: { pull_data: pull } } }] },
+      data: {
+        room_status: 0,
+        data: [
+          {
+            stream_url: {
+              extra: { width: 1088, height: 1920 },
+              live_core_sdk_data: { pull_data: pull },
+            },
+          },
+        ],
+      },
     },
   });
 
@@ -131,8 +141,39 @@ it("从音频档派生真原画时只移除音频参数，保留签名及原始�
     { quality: "ao", flv, hls },
     {
       quality: "real_origin",
+      roomResolution: "1088x1920",
       flv: "https://test/live.flv?sign=a%2fb+1",
       hls: "https://test/live.m3u8?sign=test",
     },
   ]);
+});
+
+it.each([
+  undefined,
+  { width: 720 },
+  { width: 0, height: 1280 },
+  { width: 1080, height: -1 },
+  { width: 1.5, height: 1920 },
+])("房间宽高缺失或无效时保留真原画地址，省略标称分辨率 %j", async (extra) => {
+  const pull_data = {
+    options: { qualities: [] },
+    stream_data: JSON.stringify({
+      data: { ao: { main: { flv: "https://test/live.flv?only_audio=1" } } },
+    }),
+  };
+  get.mockResolvedValue({
+    data: {
+      status_code: 0,
+      data: {
+        room_status: 0,
+        data: [{ stream_url: { extra, live_core_sdk_data: { pull_data } } }],
+      },
+    },
+  });
+  const info = await getRoomInfo("123", { auth: "test" });
+  expect(info.sources[0].streams.find((s) => s.quality === "real_origin")).toEqual({
+    quality: "real_origin",
+    name: "真原画",
+    flv: "https://test/live.flv",
+  });
 });

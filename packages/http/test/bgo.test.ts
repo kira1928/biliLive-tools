@@ -133,7 +133,12 @@ describe("bgo 兼容接口", () => {
             streams: [
               { quality: "origin", name: "原画", flv: url, hls: "https://test/live.m3u8" },
               { quality: "ao", name: "音频流", flv: "https://test/ao.flv?only_audio=1" },
-              { quality: "real_origin", name: "真原画", flv: "https://test/ao.flv" },
+              {
+                quality: "real_origin",
+                name: "真原画",
+                flv: "https://test/ao.flv",
+                roomResolution: "1088x1920",
+              },
               { quality: "md", name: "未知", hls: "https://test/md.m3u8" },
               { quality: "other", name: "未知", flv: "invalid", hls: "" },
             ],
@@ -162,12 +167,40 @@ describe("bgo 兼容接口", () => {
             name: "真原画",
             format: "flv",
             url: "https://test/ao.flv",
+            resolution: "1088x1920",
             onlyAudio: false,
           },
           { quality: "md", format: "hls", codec: "h264", bitRate: 250000 },
         ],
       });
       expect(mocks.getStream).toHaveBeenCalledTimes(1);
+    });
+
+    it("真原画有独立的分辨率时优先使用，纯音频不返回视频参数", async () => {
+      mocks.getStream.mockResolvedValue({
+        ...streamInfo,
+        streams: [],
+        sources: [
+          {
+            streamMap: {
+              real_origin: { main: { sdk_params: JSON.stringify({ resolution: "1920x1080" }) } },
+              ao: { main: { sdk_params: JSON.stringify({ resolution: "720x1280" }) } },
+            },
+            streams: [
+              {
+                quality: "real_origin",
+                name: "真原画",
+                hls: "https://test/real.m3u8",
+                roomResolution: "1280x720",
+              },
+              { quality: "ao", name: "音频流", flv: "https://test/ao.flv?only_audio=1" },
+            ],
+          },
+        ],
+      });
+      const { body } = await request("/bgo/stream-info?platform=douyin&roomId=123456&streams=1");
+      expect(body.streams[0].resolution).toBe("1920x1080");
+      expect(body.streams[1]).not.toHaveProperty("resolution");
     });
 
     it("保留扁平 stream 字段和完整播放 URL，并优先选择原画 FLV", async () => {

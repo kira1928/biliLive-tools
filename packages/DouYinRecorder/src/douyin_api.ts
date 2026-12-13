@@ -642,6 +642,20 @@ export async function getRoomInfo(
       streamList.push({ quality: "real_origin", name: "真原画", flv, hls });
     }
   }
+
+  // 真原画通常由音频地址派生，没有独立的画质参数。房间宽高只作标称值。
+  const realOrigin = streamList.find((stream) => stream.quality === "real_origin");
+  const { width, height } = room.stream_url.extra ?? {};
+  if (
+    realOrigin &&
+    Number.isSafeInteger(width) &&
+    width > 0 &&
+    Number.isSafeInteger(height) &&
+    height > 0
+  ) {
+    realOrigin.roomResolution = `${width}x${height}`;
+  }
+
   streamList.sort((a, b) => {
     const aIndex = qualityList.findIndex((item) => item.key === a.quality);
     const bIndex = qualityList.findIndex((item) => item.key === b.quality);
@@ -758,6 +772,7 @@ export interface StreamInfo {
   name: string;
   flv?: string;
   hls?: string;
+  roomResolution?: string;
 }
 
 export interface SourceProfile {

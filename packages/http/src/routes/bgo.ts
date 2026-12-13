@@ -74,7 +74,9 @@ function listStreams(info: Awaited<ReturnType<typeof getStream>>) {
             onlyAudio,
             ...(!onlyAudio && {
               codec: String(sdk.VCodec || profile?.codec || "") || undefined,
-              resolution: String(sdk.resolution || profile?.resolution || "") || undefined,
+              resolution:
+                String(sdk.resolution || profile?.resolution || stream.roomResolution || "") ||
+                undefined,
               bitRate: Number(sdk.vbitrate || profile?.bitRate) || undefined,
               fps: Number(sdk.fps || profile?.fps) || undefined,
             }),
