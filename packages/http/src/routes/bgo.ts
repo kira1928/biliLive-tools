@@ -45,8 +45,48 @@ router.get("/live-info", async (ctx) => {
   });
 });
 
+// 同一次取流返回各档位和格式，不暴露完整上游响应。派生的真原画不沿用音频档的参数。
+function listStreams(info: Awaited<ReturnType<typeof getStream>>) {
+  return info.sources.flatMap((source) =>
+    source.streams.flatMap((stream) => {
+      const profile = info.streams.find((item) => item.key === stream.quality);
+      // 部分档位（如 md）只存在于 stream_data 中，缺少画质列表条目。
+      const params = source.streamMap[stream.quality]?.main?.sdk_params;
+      let sdk: Record<string, unknown> = {};
+      if (params) {
+        try {
+          sdk = JSON.parse(params) ?? {};
+        } catch {
+          // 可选的编码信息解析失败不影响地址和选流。
+        }
+      }
+      return (["flv", "hls"] as const).flatMap((format) => {
+        const url = stream[format];
+        if (!url || !URL.canParse(url) || !/^https?:\/\//i.test(url)) return [];
+        const onlyAudio =
+          stream.quality === "ao" || new URL(url).searchParams.get("only_audio") === "1";
+        return [
+          {
+            quality: stream.quality,
+            name: stream.name === "未知" ? profile?.desc || stream.quality : stream.name,
+            format,
+            url,
+            onlyAudio,
+            ...(!onlyAudio && {
+              codec: String(sdk.VCodec || profile?.codec || "") || undefined,
+              resolution: String(sdk.resolution || profile?.resolution || "") || undefined,
+              bitRate: Number(sdk.vbitrate || profile?.bitRate) || undefined,
+              fps: Number(sdk.fps || profile?.fps) || undefined,
+            }),
+          },
+        ];
+      });
+    }),
+  );
+}
+
 router.get("/stream-info", async (ctx) => {
-  const { roomId, platform, dev } = ctx.request.query;
+  const { roomId, platform, dev, streams } = ctx.request.query;
   if (platform !== "douyin") {
     ctx.body = { error: "Platform not supported" };
     ctx.status = 400;
@@ -65,9 +105,12 @@ router.get("/stream-info", async (ctx) => {
       quality: 0,
       streamPriorities: [],
       sourcePriorities: [],
-      formatPriorities: ["flv"],
+      formatPriorities: streams === "1" ? ["flv", "hls"] : ["flv"],
     });
-    const body = { stream: info.currentStream.url };
+    const body = {
+      stream: info.currentStream.url,
+      ...(streams === "1" && { streams: listStreams(info) }),
+    };
     if (dev) {
       body["dev"] = info;
     }

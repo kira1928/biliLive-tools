@@ -117,6 +117,59 @@ describe("bgo 兼容接口", () => {
   });
 
   describe("GET /bgo/stream-info", () => {
+    it("streams=1 一次查询返回各档位的 FLV、HLS 和音频标记，不依赖 dev", async () => {
+      const url = streamInfo.currentStream.url;
+      mocks.getStream.mockResolvedValue({
+        ...streamInfo,
+        streams: [
+          { key: "origin", bitRate: 2048000, codec: "h264", resolution: "720x1270", fps: 30 },
+        ],
+        sources: [
+          {
+            streamMap: {
+              origin: { main: { sdk_params: "invalid" } },
+              md: { main: { sdk_params: JSON.stringify({ VCodec: "h264", vbitrate: 250000 }) } },
+            },
+            streams: [
+              { quality: "origin", name: "原画", flv: url, hls: "https://test/live.m3u8" },
+              { quality: "ao", name: "音频流", flv: "https://test/ao.flv?only_audio=1" },
+              { quality: "real_origin", name: "真原画", flv: "https://test/ao.flv" },
+              { quality: "md", name: "未知", hls: "https://test/md.m3u8" },
+              { quality: "other", name: "未知", flv: "invalid", hls: "" },
+            ],
+          },
+        ],
+      });
+      const response = await request("/bgo/stream-info?platform=douyin&roomId=123456&streams=1");
+      expect(response.status).toBe(200);
+      expect(response.body).not.toHaveProperty("dev");
+      expect(response.body).toMatchObject({
+        stream: url,
+        streams: [
+          {
+            quality: "origin",
+            format: "flv",
+            url,
+            codec: "h264",
+            bitRate: 2048000,
+            resolution: "720x1270",
+            fps: 30,
+          },
+          { quality: "origin", format: "hls", url: "https://test/live.m3u8" },
+          { quality: "ao", format: "flv", onlyAudio: true },
+          {
+            quality: "real_origin",
+            name: "真原画",
+            format: "flv",
+            url: "https://test/ao.flv",
+            onlyAudio: false,
+          },
+          { quality: "md", format: "hls", codec: "h264", bitRate: 250000 },
+        ],
+      });
+      expect(mocks.getStream).toHaveBeenCalledTimes(1);
+    });
+
     it("保留扁平 stream 字段和完整播放 URL，并优先选择原画 FLV", async () => {
       expect(await request("/bgo/stream-info?platform=douyin&roomId=123456")).toEqual({
         status: 200,

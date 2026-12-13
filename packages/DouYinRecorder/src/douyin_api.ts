@@ -493,6 +493,17 @@ async function getRoomInfoByMobile(
   };
 }
 
+// 保留签名参数的原始转义和顺序。没有音频开关的地址不能当成另一条视频流。
+function deriveVideoURL(url?: string): string | undefined {
+  if (!url) return;
+  const query = url.indexOf("?");
+  if (query < 0) return;
+  const params = url.slice(query + 1).split("&");
+  const video = params.filter((param) => param !== "only_audio=1");
+  if (params.length === video.length) return;
+  return url.slice(0, query) + (video.length ? "?" + video.join("&") : "");
+}
+
 export async function getRoomInfo(
   webRoomId: string,
   opts: {
@@ -604,6 +615,9 @@ export async function getRoomInfo(
     desc: info.name,
     key: info.sdk_key,
     bitRate: info.v_bit_rate,
+    codec: info.v_codec,
+    resolution: info.resolution,
+    fps: info.fps,
   }));
 
   // 转换流数据结构
@@ -621,14 +635,12 @@ export async function getRoomInfo(
     .filter((stream) => stream.flv || stream.hls);
 
   const aoStream = streamList.find((stream) => stream.quality === "ao");
-  if (!!aoStream) {
-    // 真原画流是在ao流中拿到的
-    streamList.push({
-      quality: "real_origin",
-      name: "真原画",
-      flv: (aoStream?.flv ?? "").replace("&only_audio=1", ""),
-      hls: (aoStream?.hls ?? "").replace("&only_audio=1", ""),
-    });
+  if (aoStream && !streamList.some((stream) => stream.quality === "real_origin")) {
+    const flv = deriveVideoURL(aoStream.flv);
+    const hls = deriveVideoURL(aoStream.hls);
+    if (flv || hls) {
+      streamList.push({ quality: "real_origin", name: "真原画", flv, hls });
+    }
   }
   streamList.sort((a, b) => {
     const aIndex = qualityList.findIndex((item) => item.key === a.quality);
@@ -736,6 +748,9 @@ export interface StreamProfile {
   desc: string;
   key: string;
   bitRate: number;
+  codec?: string;
+  resolution?: string;
+  fps?: number;
 }
 
 export interface StreamInfo {

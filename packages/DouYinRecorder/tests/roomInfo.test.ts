@@ -105,3 +105,34 @@ it("getNonce 响应缺少 __ac_nonce 时不把默认 nonce 覆盖为 undefined",
   expect(get).toHaveBeenCalledTimes(2);
   expect(get.mock.calls[1][1].headers.cookie).not.toContain("__ac_nonce=undefined");
 });
+
+it("从音频档派生真原画时只移除音频参数，保留签名及原始音频地址", async () => {
+  const flv = "https://test/live.flv?only_audio=1&sign=a%2fb+1";
+  const hls = "https://test/live.m3u8?sign=test&only_audio=1";
+  const pull = {
+    options: {
+      qualities: [{ sdk_key: "origin", name: "原画", v_codec: "h264", v_bit_rate: 2048000 }],
+    },
+    stream_data: JSON.stringify({
+      data: { ao: { main: { flv, hls } }, origin: { main: { flv: "https://test/origin.flv" } } },
+    }),
+  };
+  get.mockResolvedValue({
+    data: {
+      status_code: 0,
+      data: { room_status: 0, data: [{ stream_url: { live_core_sdk_data: { pull_data: pull } } }] },
+    },
+  });
+
+  const info = await getRoomInfo("123", { auth: "test" });
+  expect(info.streams[0]).toMatchObject({ codec: "h264", bitRate: 2048000 });
+  expect(info.sources[0].streams).toMatchObject([
+    { quality: "origin" },
+    { quality: "ao", flv, hls },
+    {
+      quality: "real_origin",
+      flv: "https://test/live.flv?sign=a%2fb+1",
+      hls: "https://test/live.m3u8?sign=test",
+    },
+  ]);
+});
