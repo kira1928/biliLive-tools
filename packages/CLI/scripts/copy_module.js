@@ -11,6 +11,16 @@ const readManifest = (directory) =>
 
 // 按导入者的实际安装树查找，不能从整个 pnpm 仓库猜测版本，也不依赖包的 exports。
 function resolvePackage(name, importer, optional) {
+  // 新版 Skia 依赖部分 ARMv7 CPU 缺少的硬件除法指令。连同 JS 包装层一起切换，
+  // 保持产物中的导入名为 @napi-rs/canvas，并从兼容版自己的依赖树复制原生模块。
+  if (
+    importer === cliRoot &&
+    name === "@napi-rs/canvas" &&
+    process.platform === "linux" &&
+    process.arch === "arm"
+  ) {
+    name = "canvas-armv7";
+  }
   const require = createRequire(path.join(importer, "package.json"));
   // 使用非内置名称获取搜索路径，避免 string_decoder 等同名 npm 包被误判。
   for (const directory of require.resolve.paths("__bgo_package_lookup__") ?? []) {

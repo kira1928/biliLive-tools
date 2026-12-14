@@ -2,7 +2,6 @@ import fs from "fs-extra";
 import path from "node:path";
 import { compile } from "ass-compiler";
 import { parseXmlFile } from "./index.js";
-import { createCanvas } from "@napi-rs/canvas";
 import { countByIntervalInSeconds } from "../utils/index.js";
 
 import type { HotProgressOptions } from "@biliLive-tools/types";
@@ -66,6 +65,8 @@ export const generateDanmakuImage = async (
 
   const data = await generateDanmakuData(input, options);
   await fs.ensureDir(output);
+  // 仅绘制高能进度条时才加载 Skia，避免直播查询服务启动时依赖原生绘图库。
+  const { createCanvas } = await import("@napi-rs/canvas");
   const canvas = createCanvas(options.width, options.height);
   const ctx = canvas.getContext("2d");
   const points = createChartPoints(data, options.width, options.height);

@@ -103,15 +103,22 @@ async function checkServer() {
 try {
   fs.cpSync(path.join(root, "packages/CLI/lib"), temp, { recursive: true });
   run([
+    "--input-type=module",
     "-e",
     `
-    const assert = require('node:assert/strict');
+    import assert from 'node:assert/strict';
+    import { createRequire } from 'node:module';
+    const require = createRequire(import.meta.url);
     const Database = require('./node_modules/better-sqlite3');
     const db = new Database(':memory:');
     assert.equal(db.prepare('select 1 AS value').get().value, 1);
     db.close();
-    const canvas = require('./node_modules/@napi-rs/canvas');
-    assert.ok(canvas.createCanvas(2, 2).toBuffer('image/png').length > 0);
+    if (process.platform === 'linux' && process.arch === 'arm') {
+      assert.equal(require('./node_modules/@napi-rs/canvas/package.json').version, '0.1.60');
+    }
+    const { createCanvas } = await import('@napi-rs/canvas');
+    const png = await createCanvas(2, 2).encode('png');
+    assert.ok(png.length > 0);
     const fonts = require('./node_modules/font-ls');
     assert.ok(Array.isArray(fonts.getAvailableFontsSync()));
     console.log('Packaged SQLite, canvas, and font-ls passed on ' + process.platform + '/' + process.arch);
@@ -123,6 +130,11 @@ try {
   const actual = run(["index.cjs", "--version"]).trim();
   assert.ok(actual.includes(expected), `Expected version ${expected}, got ${actual}`);
   console.log("Isolated packaged CLI version check passed.");
+  // 仅移走隔离副本的 Canvas，确保服务启动和 BGO 接口不依赖绘图库。
+  fs.renameSync(
+    path.join(temp, "node_modules/@napi-rs/canvas"),
+    path.join(temp, "canvas-disabled"),
+  );
   await checkServer();
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

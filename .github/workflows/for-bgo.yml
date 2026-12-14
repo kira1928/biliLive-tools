@@ -125,6 +125,8 @@ jobs:
             pnpm -F "bililive-cli"... build
             pnpm -F "bililive-cli" movePackage
             node scripts/check-cli-package.js
+            # 默认模拟器支持硬件除法，再覆盖没有 UDIV 指令的旧 ARMv7。
+            QEMU_CPU=cortex-a9 node scripts/check-cli-package.js
 
       - name: Setup archive tooling
         uses: actions/setup-python@v5
